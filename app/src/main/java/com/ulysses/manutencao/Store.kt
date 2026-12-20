@@ -29,6 +29,8 @@ class Store(ctx: Context) {
     val visitas = mutableListOf<Visit>()
     var kmAtual = 0
     var kmData: LocalDate = LocalDate.now()
+    var severo = false
+    var plano = 0
 
     init {
         val saved = prefs.getString("json", null)
@@ -37,7 +39,22 @@ class Store(ctx: Context) {
             save()
         } else {
             fromJson(saved)
+            if (plano < Plano.VERSAO) {
+                aplicarPlano()
+                save()
+            }
         }
+    }
+
+    /** Coloca nos itens os intervalos do manual (normal ou severo) e cria os que faltam. */
+    fun aplicarPlano() {
+        for (p in Plano.trocas) {
+            val km = if (severo) p.kmSevero else p.km
+            val meses = if (severo) p.mesesSevero else p.meses
+            val i = item(p.id)
+            if (i == null) itens.add(Item(p.id, p.nome, km, meses)) else { i.km = km; i.meses = meses }
+        }
+        plano = Plano.VERSAO
     }
 
     fun save() {
@@ -77,6 +94,8 @@ class Store(ctx: Context) {
         o.put("versao", 1)
         o.put("kmAtual", kmAtual)
         o.put("kmData", kmData.toString())
+        o.put("severo", severo)
+        o.put("plano", plano)
         val ia = JSONArray()
         for (i in itens) {
             ia.put(JSONObject().put("id", i.id).put("nome", i.nome).put("km", i.km).put("meses", i.meses))
@@ -120,6 +139,8 @@ class Store(ctx: Context) {
         }
         val km = o.optInt("kmAtual", 0)
         val kd = LocalDate.parse(o.optString("kmData", LocalDate.now().toString()))
+        severo = o.optBoolean("severo", false)
+        plano = o.optInt("plano", 0)
         itens.clear(); itens.addAll(ni)
         visitas.clear(); visitas.addAll(nv)
         kmAtual = km
@@ -127,27 +148,18 @@ class Store(ctx: Context) {
     }
 
     // ---------------- dados iniciais ----------------
-    // Intervalos de referência comuns; confira no manual do Corsa e ajuste no app.
+    // Intervalos do plano do manual (Plano.kt) + itens extras.
 
     private fun seed() {
         fun add(id: String, nome: String, km: Int, meses: Int) = itens.add(Item(id, nome, km, meses))
-        add("oleo", "Óleo do motor", 10000, 12)
-        add("filtro_oleo", "Filtro de óleo", 10000, 12)
-        add("filtro_ar", "Filtro de ar do motor", 20000, 24)
-        add("filtro_comb", "Filtro de combustível", 20000, 24)
-        add("filtro_cabine", "Filtro do ar-condicionado", 15000, 12)
-        add("velas", "Velas de ignição", 30000, 0)
-        add("cabos_vela", "Cabos de vela", 60000, 0)
-        add("correia_dentada", "Correia dentada", 50000, 48)
-        add("tensor", "Tensor da correia dentada", 50000, 48)
-        add("correia_alt", "Correia do alternador", 50000, 48)
-        add("fluido_freio", "Fluido de freio", 0, 24)
-        add("arrefecimento", "Líquido de arrefecimento", 40000, 24)
-        add("pastilhas", "Pastilhas de freio", 20000, 0)
+        aplicarPlano()
+        // fora do plano do manual (troca conforme desgaste ou critério próprio)
         add("alinhamento", "Alinhamento e balanceamento", 10000, 12)
-        add("pneus", "Pneus", 40000, 60)
-        add("amortecedores", "Amortecedores", 60000, 0)
-        add("bateria", "Bateria", 0, 36)
+        add("pastilhas", "Pastilhas de freio", 0, 0)
+        add("pneus", "Pneus", 0, 0)
+        add("amortecedores", "Amortecedores", 0, 0)
+        add("cabos_vela", "Cabos de vela", 0, 0)
+        add("bateria", "Bateria", 0, 0)
         add("bomba_comb", "Bomba de combustível", 0, 0)
 
         visitas.add(

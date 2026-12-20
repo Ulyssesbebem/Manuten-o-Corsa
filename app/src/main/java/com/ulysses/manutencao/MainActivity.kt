@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private sealed class Screen {
         object Home : Screen()
         object History : Screen()
+        object Plan : Screen()
         class ItemDetail(val id: String) : Screen()
         class Form(val visit: Visit?, val preItem: String?, val back: Screen) : Screen()
     }
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
         when (s) {
             is Screen.Home -> showHome()
             is Screen.History -> showHistory()
+            is Screen.Plan -> showPlan()
             is Screen.ItemDetail -> showItem(s.id)
             is Screen.Form -> showForm(s)
         }
@@ -262,6 +264,7 @@ class MainActivity : Activity() {
             button("+ Registrar serviço", BLUE) { show(Screen.Form(null, null, Screen.Home)) },
             button("Histórico") { show(Screen.History) }
         ), lp(top = 12))
+        addView(button("Plano de manutenção do manual") { show(Screen.Plan) }, lp(top = 10))
 
         val sorted = list.sortedWith(compareBy<Pair<Item, Status>>({ it.second.level }, { -it.second.frac }))
         for ((item, st) in sorted) addView(itemCard(item, st), lp(top = 10))
@@ -270,7 +273,7 @@ class MainActivity : Activity() {
             button("+ Novo item") { editItem(null) },
             button("Backup") { backupMenu() }
         ), lp(top = 18))
-        addView(tv("Intervalos de referência: confira no manual do carro e ajuste em cada item.", 13f, MUTED), lp(top = 12))
+        addView(tv("Intervalos do manual do Corsa 2012 1.4 (uso ${if (store.severo) "severo" else "normal"}). Itens fora do manual têm intervalos seus.", 13f, MUTED), lp(top = 12))
     }
 
     private fun itemCard(item: Item, st: Status): View {
@@ -319,6 +322,9 @@ class MainActivity : Activity() {
             addView(chip(st.level), lp(WRAP, top = 8))
             val info = panel()
             info.addView(tv(intervalText(item), 15f, INK))
+            val pm = Plano.item(item.id)
+            info.addView(tv(if (pm != null) "Manual: ${pm.quando}" else "Não consta como troca no plano do manual", 14f, MUTED), lp(top = 4))
+            if (pm != null && pm.nota.isNotEmpty()) info.addView(tv(pm.nota, 14f, MUTED), lp(top = 2))
             info.addView(tv(lastLine(st), 15f, MUTED), lp(top = 6))
             nextLine(item, st)?.let { info.addView(tv(it, 15f, if (st.level == 0) RED else INK), lp(top = 4)) }
             if (st.level == 0 || st.level == 1 || st.level == 3) {
@@ -508,6 +514,78 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------------- plano do manual ----------------
+
+    private fun showPlan() = page("Plano do manual", true) {
+        addView(tv("Corsa Hatch 2012 1.4 Econo.Flex", 15f, MUTED))
+        val intro = panel()
+        intro.addView(tv("Revisão a cada 10.000 km ou 1 ano, o que vier primeiro.", 16f, INK, true))
+        intro.addView(tv("Resumo do quadro de manutenção preventiva (seção 13 do manual do proprietário). O plano vai até a 10ª revisão (100.000 km) e depois se repete.", 14f, MUTED), lp(top = 6))
+        addView(intro, lp(top = 12))
+
+        addView(label("Como você usa o carro"), lp(top = 16))
+        val normal = button("Uso normal", if (store.severo) BTN else BLUE) { setSevero(false) }
+        val severo = button("Uso severo", if (store.severo) BLUE else BTN) { setSevero(true) }
+        addView(row(normal, severo), lp(top = 6))
+        addView(tv(Plano.SEVERO, 13f, MUTED), lp(top = 8))
+
+        addView(tv("O que trocar", 18f, INK, true), lp(top = 22))
+        for (p in Plano.trocas) {
+            val c = panel()
+            c.addView(tv(p.nome, 16f, INK, true))
+            c.addView(tv(p.quando, 15f, BLUE), lp(top = 4))
+            val km = if (store.severo) p.kmSevero else p.km
+            val meses = if (store.severo) p.mesesSevero else p.meses
+            c.addView(tv("No app: " + intervalText(Item(p.id, p.nome, km, meses)).replaceFirstChar { it.lowercase() }, 14f, MUTED), lp(top = 2))
+            if (p.nota.isNotEmpty()) c.addView(tv(p.nota, 14f, MUTED), lp(top = 4))
+            addView(c, lp(top = 8))
+        }
+
+        addView(tv("Verificar em toda revisão", 18f, INK, true), lp(top = 22))
+        val v1 = panel()
+        Plano.verificar.forEach { v1.addView(tv("•  $it", 15f, INK), lp(top = 3)) }
+        addView(v1, lp(top = 8))
+
+        addView(tv("Verificar em algumas revisões", 18f, INK, true), lp(top = 22))
+        val v2 = panel()
+        Plano.verificarAlgumas.forEach { v2.addView(tv("•  $it", 15f, INK), lp(top = 3)) }
+        addView(v2, lp(top = 8))
+
+        addView(button("Reaplicar intervalos do manual nos itens") {
+            dialog("Reaplicar intervalos?")
+                .setMessage("Os itens do plano voltam aos intervalos do manual (uso ${if (store.severo) "severo" else "normal"}). Mudanças que você fez nesses itens serão desfeitas.")
+                .setPositiveButton("Aplicar") { _, _ ->
+                    store.aplicarPlano(); store.save(); toast("Intervalos do manual aplicados"); show(screen)
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }, lp(top = 22))
+        addView(button("Abrir manual completo (site da Chevrolet)") {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Plano.URL_MANUAL)))
+            } catch (e: Exception) {
+                toast("Não achei um navegador")
+            }
+        }, lp(top = 10))
+    }
+
+    private fun setSevero(on: Boolean) {
+        if (store.severo == on) return
+        store.severo = on
+        // muda só os itens do plano que estão com o intervalo do outro modo
+        for (p in Plano.trocas) {
+            val i = store.item(p.id) ?: continue
+            val (fromKm, fromM) = if (on) p.km to p.meses else p.kmSevero to p.mesesSevero
+            if (i.km == fromKm && i.meses == fromM) {
+                i.km = if (on) p.kmSevero else p.km
+                i.meses = if (on) p.mesesSevero else p.meses
+            }
+        }
+        store.save()
+        toast(if (on) "Intervalos de uso severo" else "Intervalos de uso normal")
+        show(screen)
+    }
+
     // ---------------- backup ----------------
 
     private fun backupMenu() {
@@ -543,6 +621,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Restaurar") { _, _ ->
                 try {
                     store.fromJson(f.text.toString().trim())
+                    if (store.plano < Plano.VERSAO) store.aplicarPlano()
                     store.save()
                     toast("Backup restaurado")
                     show(Screen.Home)
